@@ -378,7 +378,7 @@ describe('Integração DynamoDB Local', () => {
       }));
       await doc.send(new PutCommand({ TableName: TABLE, Item: { ...item, ...bad } }));
       await expect(new DynamoDbLimitRepository(doc, TABLE, silentLogger).findById(idContrato))
-        .rejects.toThrow(/deve ser|obrigatório/);
+        .rejects.toThrow(/deve ser|moeda deve ter 3 caracteres|obrigatório/);
     },
   );
 });
