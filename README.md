@@ -45,7 +45,7 @@ Checkpoint do relay: tabela `authorization-service-checkpoint` (`PK=SHARD#…`, 
 | ADR-003 Reserva atômica | `DynamoDbLimitRepository.applyAuthorization` (TransactWriteItems) |
 | ADR-004 Idempotência | `RequestHash` + `DynamoDbIdempotencyRepository.acquire` |
 | ADR-006 Outbox + relay | `buildOutboxItem` + `OutboxRelay` |
-| ADR-008 Contratos | `@whoo-internet-co/finance-platform-contracts` + `JsonSchemaEventValidator` |
+| ADR-008 Contratos | `@avocado-bank/finance-platform-contracts` + `JsonSchemaEventValidator` |
 
 ## API
 
@@ -88,4 +88,4 @@ Ver `.env.example`. Principais:
 
 ## Imagem
 
-`ghcr.io/whoo-internet-co/authorization-service` (targets `api` e `relay`).
+`ghcr.io/avocado-bank/authorization-service` (targets `api` e `relay`).
