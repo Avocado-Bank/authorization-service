@@ -1,3 +1,4 @@
+import { InvalidEventError } from '../../src/application/ports/EventSchemaValidator';
 import { CreateTableCommand, DeleteTableCommand, DescribeTableCommand } from '@aws-sdk/client-dynamodb';
 import { PutCommand, GetCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { DynamoDBStreamsClient } from '@aws-sdk/client-dynamodb-streams';
@@ -7,6 +8,7 @@ import { DynamoDbLimitRepository } from '../../src/adapters/outbound/dynamodb/Dy
 import { DynamoDbIdempotencyRepository } from '../../src/adapters/outbound/dynamodb/DynamoDbIdempotencyRepository';
 import {
   buildContractItem,
+  parseOutboxEventItem,
   ENTITY_OUTBOX,
   ENTITY_ATTRIBUTE,
   contractKey,
@@ -166,6 +168,9 @@ describe('Integração DynamoDB Local', () => {
 
   afterAll(async () => {
     await dropTables();
+    streams.destroy();
+    doc.destroy();
+    raw.destroy();
   }, 30_000);
 
   it('aprova, grava outbox na mesma transação e relay preserva event_id', async () => {
@@ -273,4 +278,107 @@ describe('Integração DynamoDB Local', () => {
       expect(got.Item!.available_limit).toBe(300);
     }
   }, 180_000);
+
+  it.each([
+    { idContrato: ' ' }, { idConta: ' ' }, { moeda: 'BR' }, { valor: 0 },
+    { tipoOperacao: 'OUTRA' }, { idempotencyKey: ' ' },
+  ])('rejeita comando inválido antes da persistência %j', async (invalid) => {
+    const command = cmd({ idContrato: 'INVALID', ...invalid });
+    await expect(buildUseCase().execute(command)).rejects.toMatchObject({ code: 'COMANDO_INVALIDO' });
+    const pk = 'IDEMPOTENCY#' + command.idempotencyKey;
+    const result = await doc.send(new GetCommand({ TableName: TABLE, Key: { PK: pk, SK: pk } }));
+    expect(result.Item).toBeUndefined();
+  });
+
+  it('preserva o limite e não emite evento quando o contrato está inativo', async () => {
+    const idContrato = 'CTR-INATIVO';
+    const item = buildContractItem(Contrato.create({
+      idContrato, availableLimit: 300, totalLimit: 300, moeda: 'BRL', ativo: false,
+    }));
+    await doc.send(new PutCommand({ TableName: TABLE, Item: item }));
+    await expect(buildUseCase().execute(cmd({ idContrato }))).resolves.toMatchObject({ kind: 'CONFLITO' });
+    const all = await doc.send(new ScanCommand({ TableName: TABLE, ConsistentRead: true }));
+    expect(all.Items?.filter((x) => x.id_contrato === idContrato)).toEqual([item]);
+  });
+
+  it.each(['DEBITO', 'RESERVA', 'CREDITO', 'ESTORNO'])('contrato ausente para %s', async (tipoOperacao) => {
+    await expect(buildUseCase().execute(cmd({ idContrato: 'CTR-AUSENTE', tipoOperacao })))
+      .rejects.toMatchObject({ code: 'CONTRATO_INEXISTENTE' });
+  });
+
+  it('persiste a recusa e não reaplica o débito', async () => {
+    const idContrato = 'CTR-ZERO';
+    await seedContrato(idContrato, 0);
+    const u = buildUseCase();
+    const request = cmd({ idContrato, tipoOperacao: 'RESERVA' });
+    await expect(u.execute(request)).resolves.toMatchObject({ kind: 'LIMITE_INSUFICIENTE' });
+    await expect(u.execute(request)).resolves.toMatchObject({ kind: 'REPLAY', autorizacao: { status: 'RECUSADA' } });
+  });
+
+  it('reconhece replay da reserva com metadados reordenados e preserva a correlação', async () => {
+    const idContrato = 'CTR-META';
+    await seedContrato(idContrato, 200);
+    const u = buildUseCase();
+    const request = cmd({ idContrato, tipoOperacao: 'RESERVA', idEstabelecimento: 'LOJA',
+      metadata: { a: [1, 2], b: 'teste' }, traceId: 'test-trace' });
+    const result = await u.execute(request);
+    expect(result.kind).toBe('APROVADA');
+    const replay = await u.execute({ ...request, metadata: { b: 'teste', a: [1, 2] } });
+    expect(replay.kind).toBe('REPLAY');
+    const all = await doc.send(new ScanCommand({ TableName: TABLE, ConsistentRead: true }));
+    const events = all.Items?.filter((x) => x.entity === ENTITY_OUTBOX && x.id_contrato === idContrato);
+    expect(events).toHaveLength(1);
+    expect(events?.[0]).toMatchObject({ trace_id: 'test-trace', saldo_reservado: 100 });
+  });
+
+  it('abre o circuito após falhas consecutivas de leitura de contrato ausente', async () => {
+    const u = buildUseCase();
+    for (let i = 0; i < 5; i++) {
+      await expect(u.execute(cmd({ idContrato: 'CTR-NONE' }))).rejects.toMatchObject({ code: 'CONTRATO_INEXISTENTE' });
+    }
+    await expect(u.execute(cmd({ idContrato: 'CTR-NONE' }))).resolves.toEqual({ kind: 'CIRCUITO_ABERTO' });
+  });
+
+  it('retorna conflito e não altera saldo em cancelamento transacional', async () => {
+    const idContrato = 'CTR-CANCEL';
+    await seedContrato(idContrato, 500);
+    const u = buildUseCase();
+    const original = doc.send.bind(doc);
+    const spy = jest.spyOn(doc, 'send').mockImplementation(async (command) => {
+      if (command.constructor.name === 'TransactWriteCommand') {
+        throw Object.assign(new Error('conflict'), { name: 'TransactionConflictException' });
+      }
+      return original(command);
+    });
+    try {
+      await expect(u.execute(cmd({ idContrato }))).resolves.toMatchObject({ kind: 'CONFLITO' });
+    } finally {
+      spy.mockRestore();
+    }
+    const state = await doc.send(new GetCommand({ TableName: TABLE, Key: contractKey(idContrato) }));
+    expect(state.Item?.available_limit).toBe(500);
+  });
+
+  it('detecta registro incompleto da outbox antes da republicação', async () => {
+    const key = { PK: 'OUTBOX#incomplete', SK: 'OUTBOX#incomplete' };
+    await doc.send(new PutCommand({ TableName: TABLE, Item: {
+      ...key, entity: ENTITY_OUTBOX, occurred_at: '2026-01-01T00:00:00.000Z',
+    } }));
+    const row = await doc.send(new GetCommand({ TableName: TABLE, Key: key, ConsistentRead: true }));
+    const event = parseOutboxEventItem(row.Item!);
+    expect(event).not.toBeNull();
+    expect(() => new JsonSchemaEventValidator().assertValid(event!.toJson())).toThrow(InvalidEventError);
+  });
+
+  it.each([{ available_limit: -1 }, { total_limit: -1 }, { moeda: 'XX' }, { id_contrato: ' ' }])(
+    'rejeita perfil inconsistente lido da tabela %j', async (bad) => {
+      const idContrato = 'CTR-BAD';
+      const item = buildContractItem(Contrato.create({
+        idContrato, availableLimit: 100, totalLimit: 200, moeda: 'BRL', ativo: true,
+      }));
+      await doc.send(new PutCommand({ TableName: TABLE, Item: { ...item, ...bad } }));
+      await expect(new DynamoDbLimitRepository(doc, TABLE, silentLogger).findById(idContrato))
+        .rejects.toThrow(/deve ser|obrigatório/);
+    },
+  );
 });
