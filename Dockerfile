@@ -5,7 +5,7 @@
 #   - relay : Outbox Relay (dist/relay/outbox-relay.js)
 #   - tools : scripts de infra (init-local-tables.mjs) — usado no compose
 #
-# A dependência privada @whoo-internet-co/finance-platform-contracts exige auth
+# A dependência privada @avocado-bank/finance-platform-contracts exige auth
 # no `npm ci`. O token é injetado via BuildKit secret (id=npmrc) apontando para
 # um arquivo .npmrc com `//npm.pkg.github.com/:_authToken=...`. Ele NÃO entra
 # em nenhuma camada: os stages de runtime partem de node:22-alpine limpo e

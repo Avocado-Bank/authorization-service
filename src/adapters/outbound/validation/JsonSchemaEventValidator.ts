@@ -10,11 +10,11 @@ import type {
 import { InvalidEventError } from '../../../application/ports/EventSchemaValidator';
 
 const SCHEMA_EXPORT =
-  '@whoo-internet-co/finance-platform-contracts/events/transacao-autorizada/v1/schema';
+  '@avocado-bank/finance-platform-contracts/events/transacao-autorizada/v1/schema';
 
 /**
  * Resolve o caminho do schema oficial distribuído pelo package
- * `@whoo-internet-co/finance-platform-contracts` (ADR-008 — source of truth).
+ * `@avocado-bank/finance-platform-contracts` (ADR-008 — source of truth).
  * Usa `require.resolve` para respeitar o mapa de `exports` do package.
  */
 export function resolveOfficialSchemaPath(): string {

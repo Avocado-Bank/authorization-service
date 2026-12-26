@@ -15,21 +15,21 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .nvmrc
           cache: npm
-
-      - name: Configure npm auth for GitHub Packages
-        run: echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}" >> "${HOME}/.npmrc"
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.CONTRACTS_NPM_TOKEN || secrets.GITHUB_TOKEN }}
-
-      - name: Install dependencies
+          registry-url: https://npm.pkg.github.com
+          scope: '@avocado-bank'
+      - name: Install locked dependencies
         run: npm ci
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Lint
         run: npm run lint
@@ -80,7 +80,7 @@ jobs:
           NPMRC_PATH=/tmp/ci.npmrc docker compose config >/dev/null
           NPMRC_PATH=/tmp/ci.npmrc docker compose -f docker-compose.test.yml config >/dev/null
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.CONTRACTS_NPM_TOKEN || secrets.GITHUB_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build Docker images (api + relay)
         run: |
@@ -88,4 +88,4 @@ jobs:
           docker buildx build --secret id=npmrc,src=/tmp/ci.npmrc --target api -t authorization-service:ci-api --load .
           docker buildx build --secret id=npmrc,src=/tmp/ci.npmrc --target relay -t authorization-service:ci-relay --load .
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.CONTRACTS_NPM_TOKEN || secrets.GITHUB_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
