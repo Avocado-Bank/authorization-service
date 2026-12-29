@@ -6,7 +6,7 @@ Serviço de autorização de transações da plataforma financeira POD99 (desafi
 
 ```mermaid
 flowchart LR
-  Client -->|POST /v1/contratos/{id}/autorizacoes| HTTP[NestJS HTTP]
+  Client -->|"POST /v1/contratos/{id}/autorizacoes"| HTTP[NestJS HTTP]
   HTTP --> UC[AutorizarTransacaoUseCase]
   UC --> Domain[Domain: Contrato / Autorizacao / Evento]
   UC --> Ports[Ports]
